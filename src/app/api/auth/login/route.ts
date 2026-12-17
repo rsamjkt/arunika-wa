@@ -5,6 +5,7 @@ import { checkRateLimit, clientIp, recordFailure, recordSuccess } from "@/lib/ra
 import { shouldNotifyLogin } from "@/lib/loginNotify";
 import { notifyAdminLogin, nowWIB } from "@/lib/adminNotify";
 import { loginAlertEmail, sendEmail } from "@/lib/email";
+import { isHttpsRequest } from "@/lib/cookieSecurity";
 
 export async function POST(req: NextRequest) {
   const ip = clientIp(req.headers);
@@ -56,7 +57,7 @@ export async function POST(req: NextRequest) {
   const res = NextResponse.json({ ok: true });
   res.cookies.set("arunika_session", token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: isHttpsRequest(req.headers, req.nextUrl),
     sameSite: "lax",
     path: "/",
     maxAge: 60 * 60 * 24 * 30,

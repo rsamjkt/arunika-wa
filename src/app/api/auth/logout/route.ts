@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { deleteSession } from "@/lib/sessions";
+import { isHttpsRequest } from "@/lib/cookieSecurity";
 
 export async function POST(req: NextRequest) {
   const token = req.cookies.get("arunika_session")?.value;
@@ -8,7 +9,7 @@ export async function POST(req: NextRequest) {
   const res = NextResponse.json({ ok: true });
   res.cookies.set("arunika_session", "", {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: isHttpsRequest(req.headers, req.nextUrl),
     path: "/",
     maxAge: 0,
   });
