@@ -166,10 +166,11 @@ export function getMessages(session: string, chatId: string, limit = 50) {
   );
 }
 
-export function sendText(session: string, chatId: string, text: string) {
+/** `mentions`: JID yang di-tag; teksnya harus memuat "@<nomor>" yang sama. */
+export function sendText(session: string, chatId: string, text: string, mentions?: string[]) {
   return wahaJson<WAMessage>("/api/sendText", {
     method: "POST",
-    body: JSON.stringify({ session, chatId, text }),
+    body: JSON.stringify({ session, chatId, text, ...(mentions?.length ? { mentions } : {}) }),
   });
 }
 
