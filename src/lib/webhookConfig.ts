@@ -3,12 +3,15 @@ import { readJson, writeJson } from "./store";
 import { logWebhookDelivery } from "./webhookLog";
 import { createNotification } from "./notifications";
 import { safeFetch } from "./urlSafety";
+import { allowedInternalIp } from "./webhookInternal";
 
 const CONSECUTIVE_FAILURE_THRESHOLD = 3;
 
 export type OutboundWebhookConfig = {
   url: string;
   events: string[];
+  /** Perangkat yang diteruskan. Kosong = semua perangkat akun ini. */
+  sessions: string[];
   enabled: boolean;
   secret: string;
   lastDeliveryAt: string | null;
@@ -23,6 +26,7 @@ function defaults(): OutboundWebhookConfig {
   return {
     url: "",
     events: ["message", "message.ack", "session.status"],
+    sessions: [],
     enabled: false,
     secret: crypto.randomBytes(24).toString("hex"),
     lastDeliveryAt: null,
@@ -53,7 +57,7 @@ export function getWebhookConfig(ownerId: string): OutboundWebhookConfig {
 
 export function updateWebhookConfig(
   ownerId: string,
-  patch: Partial<Pick<OutboundWebhookConfig, "url" | "events" | "enabled">>,
+  patch: Partial<Pick<OutboundWebhookConfig, "url" | "events" | "sessions" | "enabled">>,
 ): OutboundWebhookConfig {
   const current = getWebhookConfig(ownerId);
   const defined = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
@@ -124,7 +128,7 @@ function recordDelivery(ownerId: string, ok: boolean, seq: number) {
 
 type SendResult = { ok: boolean; status?: number; error?: string };
 
-async function send(url: string, secret: string, body: unknown): Promise<SendResult> {
+async function send(ownerId: string, url: string, secret: string, body: unknown): Promise<SendResult> {
   const payload = JSON.stringify(body);
   const signature = crypto.createHmac("sha256", secret).update(payload).digest("hex");
 
@@ -139,6 +143,7 @@ async function send(url: string, secret: string, body: unknown): Promise<SendRes
     },
     body: payload,
     timeoutMs: 8000,
+    allowInternalIp: allowedInternalIp(ownerId, url),
   });
   if (res.redirect) {
     return { ok: false, error: "Webhook merespons redirect — tidak diikuti demi keamanan" };
@@ -158,9 +163,20 @@ async function send(url: string, secret: string, body: unknown): Promise<SendRes
 const MAX_CONCURRENT_PER_OWNER = 4;
 const inFlightCount = new Map<string, number>();
 
-export async function deliverOutboundWebhook(ownerId: string, event: string, body: unknown) {
+/**
+ * Perangkat yang DISEBUT di webhook aktif ditangani aplikasi penerima, jadi
+ * balasan otomatis bawaan (kata kunci dan AI) tidak ikut menjawab. Tanpa daftar
+ * perangkat, perilaku lama dipertahankan: diteruskan dan tetap dibalas.
+ */
+export function isHandledByWebhook(ownerId: string, session: string): boolean {
+  const cfg = getWebhookConfig(ownerId);
+  return cfg.enabled && Boolean(cfg.url) && cfg.events.includes("message") && cfg.sessions.includes(session);
+}
+
+export async function deliverOutboundWebhook(ownerId: string, event: string, body: unknown, session?: string) {
   const cfg = getWebhookConfig(ownerId);
   if (!cfg.enabled || !cfg.url || !cfg.events.includes(event)) return;
+  if (cfg.sessions.length > 0 && !(session && cfg.sessions.includes(session))) return;
 
   const inFlight = inFlightCount.get(ownerId) ?? 0;
   if (inFlight >= MAX_CONCURRENT_PER_OWNER) {
@@ -175,10 +191,10 @@ export async function deliverOutboundWebhook(ownerId: string, event: string, bod
   inFlightCount.set(ownerId, inFlight + 1);
   const seq = ++deliverySeq;
   try {
-    let result = await send(cfg.url, cfg.secret, body);
+    let result = await send(ownerId, cfg.url, cfg.secret, body);
     if (!result.ok) {
       await new Promise((r) => setTimeout(r, 1500));
-      result = await send(cfg.url, cfg.secret, body);
+      result = await send(ownerId, cfg.url, cfg.secret, body);
     }
     recordDelivery(ownerId, result.ok, seq);
     logWebhookDelivery({ ownerId, event, ok: result.ok, status: result.status, error: result.error });
@@ -192,7 +208,7 @@ export async function testOutboundWebhook(ownerId: string): Promise<{ ok: boolea
   const cfg = getWebhookConfig(ownerId);
   if (!cfg.url) return { ok: false, error: "Belum ada URL webhook yang diset" };
   const seq = ++deliverySeq;
-  const result = await send(cfg.url, cfg.secret, {
+  const result = await send(ownerId, cfg.url, cfg.secret, {
     event: "test",
     timestamp: Date.now(),
     payload: { message: "Ini adalah test webhook dari Arunika-WA." },
