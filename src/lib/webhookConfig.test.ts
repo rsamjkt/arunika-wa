@@ -57,6 +57,24 @@ describe("webhook send() behaviour", () => {
   });
 });
 
+describe("izin alamat internal", () => {
+  it("diperiksa ulang tiap pengiriman dan terikat pada akun", async () => {
+    vi.mocked(urlSafety.safeFetch).mockResolvedValue({ ok: true, status: 200, redirect: false, text: "" });
+    const url = "http://10.20.30.40/api/wabot/webhook";
+    for (const t of ["rs", "sekolah"]) updateWebhookConfig(t, { url, enabled: true });
+    const izin = async (t: string) => {
+      await testOutboundWebhook(t);
+      return vi.mocked(urlSafety.safeFetch).mock.lastCall?.[1]?.allowInternalIp;
+    };
+    vi.stubEnv("WEBHOOK_INTERNAL_ALLOW", `rs|${url}`);
+    expect(await izin("rs")).toBe("10.20.30.40");
+    expect(await izin("sekolah")).toBeNull();
+    vi.stubEnv("WEBHOOK_INTERNAL_ALLOW", "");
+    expect(await izin("rs")).toBeNull();
+    vi.unstubAllEnvs();
+  });
+});
+
 describe("safeFetch real SSRF guard (literal internal addresses, no network)", () => {
   it("rejects cloud-metadata, localhost, and private ranges", async () => {
     const real = await vi.importActual<typeof import("./urlSafety")>("./urlSafety");

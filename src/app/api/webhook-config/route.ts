@@ -5,6 +5,7 @@ import { requireFeature } from "@/lib/authz";
 import { getEffectiveTenantId } from "@/lib/users";
 import { parseJsonBody } from "@/lib/parseJsonBody";
 import { isSafeExternalUrl } from "@/lib/urlSafety";
+import { allowedInternalIp } from "@/lib/webhookInternal";
 
 export async function GET() {
   const { user, response } = await requireFeature("webhook");
@@ -28,13 +29,16 @@ export async function PUT(req: NextRequest) {
   // a direct SSRF into this server's own network position, unlike the
   // send-media routes where the URL is merely forwarded to WAHA. Reject
   // anything pointing at a loopback/private/link-local/metadata address.
-  if (typeof url === "string" && url.length > 0 && !(await isSafeExternalUrl(url))) {
+  // Satu-satunya pengecualian: URL persis yang didaftarkan pengelola server
+  // untuk akun ini di WEBHOOK_INTERNAL_ALLOW (lihat webhookInternal.ts).
+  const tenantId = getEffectiveTenantId(user!);
+  if (typeof url === "string" && url.length > 0 && !allowedInternalIp(tenantId, url) && !(await isSafeExternalUrl(url))) {
     return NextResponse.json(
       { error: "URL webhook tidak valid atau menunjuk ke alamat internal" },
       { status: 400 },
     );
   }
-  const next = updateWebhookConfig(getEffectiveTenantId(user!), {
+  const next = updateWebhookConfig(tenantId, {
     url: typeof url === "string" ? url : undefined,
     events: Array.isArray(events) ? events : undefined,
     enabled: typeof enabled === "boolean" ? enabled : undefined,

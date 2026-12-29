@@ -152,16 +152,19 @@ export type SafeFetchResult = { ok: boolean; status: number; redirect: boolean; 
 // (dibatasi); 0 = abaikan body (hemat). Tak melempar — selalu return hasil.
 export async function safeFetch(
   raw: string,
-  opts: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number; maxBytes?: number } = {},
+  opts: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number; maxBytes?: number; allowInternalIp?: string | null } = {},
 ): Promise<SafeFetchResult> {
   const empty = (error: string): SafeFetchResult => ({ ok: false, status: 0, redirect: false, text: "", error });
-  if (!(await isSafeExternalUrl(raw))) return empty("URL menunjuk alamat internal / tidak valid");
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
     return empty("URL tidak valid");
   }
+  // allowInternalIp hanya diisi webhookConfig dari allowedInternalIp(). Host harus
+  // sama persis dengan IP literal itu; selain itu pemeriksaan biasa tetap berlaku.
+  const pinned = Boolean(opts.allowInternalIp) && net.isIP(url.hostname) === 4 && url.hostname === opts.allowInternalIp;
+  if (!pinned && !(await isSafeExternalUrl(raw))) return empty("URL menunjuk alamat internal / tidak valid");
   const mod = url.protocol === "https:" ? https : http;
   const { method = "GET", headers = {}, body, timeoutMs = 8000, maxBytes = 0 } = opts;
   return new Promise<SafeFetchResult>((resolve) => {

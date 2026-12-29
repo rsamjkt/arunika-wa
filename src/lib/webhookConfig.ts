@@ -3,6 +3,7 @@ import { readJson, writeJson } from "./store";
 import { logWebhookDelivery } from "./webhookLog";
 import { createNotification } from "./notifications";
 import { safeFetch } from "./urlSafety";
+import { allowedInternalIp } from "./webhookInternal";
 
 const CONSECUTIVE_FAILURE_THRESHOLD = 3;
 
@@ -124,7 +125,7 @@ function recordDelivery(ownerId: string, ok: boolean, seq: number) {
 
 type SendResult = { ok: boolean; status?: number; error?: string };
 
-async function send(url: string, secret: string, body: unknown): Promise<SendResult> {
+async function send(ownerId: string, url: string, secret: string, body: unknown): Promise<SendResult> {
   const payload = JSON.stringify(body);
   const signature = crypto.createHmac("sha256", secret).update(payload).digest("hex");
 
@@ -139,6 +140,7 @@ async function send(url: string, secret: string, body: unknown): Promise<SendRes
     },
     body: payload,
     timeoutMs: 8000,
+    allowInternalIp: allowedInternalIp(ownerId, url),
   });
   if (res.redirect) {
     return { ok: false, error: "Webhook merespons redirect — tidak diikuti demi keamanan" };
@@ -175,10 +177,10 @@ export async function deliverOutboundWebhook(ownerId: string, event: string, bod
   inFlightCount.set(ownerId, inFlight + 1);
   const seq = ++deliverySeq;
   try {
-    let result = await send(cfg.url, cfg.secret, body);
+    let result = await send(ownerId, cfg.url, cfg.secret, body);
     if (!result.ok) {
       await new Promise((r) => setTimeout(r, 1500));
-      result = await send(cfg.url, cfg.secret, body);
+      result = await send(ownerId, cfg.url, cfg.secret, body);
     }
     recordDelivery(ownerId, result.ok, seq);
     logWebhookDelivery({ ownerId, event, ok: result.ok, status: result.status, error: result.error });
@@ -192,7 +194,7 @@ export async function testOutboundWebhook(ownerId: string): Promise<{ ok: boolea
   const cfg = getWebhookConfig(ownerId);
   if (!cfg.url) return { ok: false, error: "Belum ada URL webhook yang diset" };
   const seq = ++deliverySeq;
-  const result = await send(cfg.url, cfg.secret, {
+  const result = await send(ownerId, cfg.url, cfg.secret, {
     event: "test",
     timestamp: Date.now(),
     payload: { message: "Ini adalah test webhook dari Arunika-WA." },
