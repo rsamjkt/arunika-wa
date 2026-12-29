@@ -4,7 +4,7 @@ import { getMessages, sendText } from "@/lib/waha";
 import { logEvent } from "@/lib/messageLog";
 import { publish } from "@/lib/eventBus";
 import { isTrivialMessage } from "@/lib/aiTriviality";
-import { deliverOutboundWebhook } from "@/lib/webhookConfig";
+import { deliverOutboundWebhook, isHandledByWebhook } from "@/lib/webhookConfig";
 import { getSessionOwner } from "@/lib/tenancy";
 import { checkLeadOptOut } from "@/lib/leadOutreach";
 import {
@@ -391,8 +391,9 @@ export async function POST(req: NextRequest) {
   // saved their webhook config — otherwise a downgraded/expired tenant's
   // webhook (a paid feature) keeps delivering indefinitely.
   const deliveryOwner = getFullUser(ownerId);
-  if (deliveryOwner && userHasFeature(deliveryOwner, "webhook")) {
-    deliverOutboundWebhook(ownerId, data.event, data).catch(() => {});
+  const webhookAllowed = Boolean(deliveryOwner && userHasFeature(deliveryOwner, "webhook"));
+  if (webhookAllowed) {
+    deliverOutboundWebhook(ownerId, data.event, data, data.session).catch(() => {});
   }
 
   // Push realtime ke browser inbox (SSE) untuk tiap event pesan — masuk maupun
@@ -437,9 +438,12 @@ export async function POST(req: NextRequest) {
     });
     if (chatId) {
       checkLeadOptOut(data.session, chatId, text);
-      runAutoReply(ownerId, data.session, chatId, text).catch((err) => {
-        console.error("[autoreply] failed:", err);
-      });
+      // Satu pesan satu penjawab: perangkat yang diserahkan ke aplikasi luar tidak dijawab bot bawaan.
+      if (!(webhookAllowed && isHandledByWebhook(ownerId, data.session))) {
+        runAutoReply(ownerId, data.session, chatId, text).catch((err) => {
+          console.error("[autoreply] failed:", err);
+        });
+      }
     }
   }
 

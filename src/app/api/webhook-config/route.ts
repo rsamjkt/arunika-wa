@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getWebhookConfig, regenerateWebhookSecret, updateWebhookConfig } from "@/lib/webhookConfig";
 import { getRecentWebhookDeliveries } from "@/lib/webhookLog";
 import { requireFeature } from "@/lib/authz";
+import { getOwnedSessionNames } from "@/lib/tenancy";
 import { getEffectiveTenantId } from "@/lib/users";
 import { parseJsonBody } from "@/lib/parseJsonBody";
 import { isSafeExternalUrl } from "@/lib/urlSafety";
@@ -13,6 +14,7 @@ export async function GET() {
   const tenantId = getEffectiveTenantId(user!);
   return NextResponse.json({
     ...getWebhookConfig(tenantId),
+    availableSessions: getOwnedSessionNames(tenantId),
     recentDeliveries: getRecentWebhookDeliveries(tenantId, 20),
   });
 }
@@ -23,7 +25,7 @@ export async function PUT(req: NextRequest) {
 
   const { body, response: parseError } = await parseJsonBody(req);
   if (parseError) return parseError;
-  const { url, events, enabled } = body!;
+  const { url, events, sessions, enabled } = body!;
   // This app fetches `url` server-side on every matching WA event (see
   // webhookConfig.ts::send()) — an unvalidated tenant-supplied URL here is
   // a direct SSRF into this server's own network position, unlike the
@@ -38,7 +40,21 @@ export async function PUT(req: NextRequest) {
       { status: 400 },
     );
   }
+  if (sessions !== undefined) {
+    const owned = getOwnedSessionNames(tenantId);
+    if (!Array.isArray(sessions) || !sessions.every((s) => typeof s === "string" && owned.includes(s))) {
+      return NextResponse.json({ error: "Perangkat tidak dikenali" }, { status: 400 });
+    }
+  }
+  // Ke alamat internal, perangkat wajib dipilih: jangan sampai chat nomor lain ikut terkirim.
+  const current = getWebhookConfig(tenantId);
+  const nextUrl = typeof url === "string" ? url : current.url;
+  const nextSessions: string[] = Array.isArray(sessions) ? sessions : current.sessions;
+  if (allowedInternalIp(tenantId, nextUrl) && nextSessions.length === 0) {
+    return NextResponse.json({ error: "Pilih perangkat yang diteruskan ke alamat internal ini" }, { status: 400 });
+  }
   const next = updateWebhookConfig(tenantId, {
+    sessions: Array.isArray(sessions) ? sessions : undefined,
     url: typeof url === "string" ? url : undefined,
     events: Array.isArray(events) ? events : undefined,
     enabled: typeof enabled === "boolean" ? enabled : undefined,

@@ -15,6 +15,8 @@ interface WebhookDelivery {
 interface WebhookConfig {
   url: string;
   events: string[];
+  sessions: string[];
+  availableSessions: string[];
   enabled: boolean;
   secret: string;
   lastDeliveryAt: string | null;
@@ -59,6 +61,14 @@ export default function WebhookSettingsPage() {
     setConfig({ ...config, events });
   }
 
+  function toggleSession(name: string) {
+    if (!config) return;
+    const sessions = config.sessions.includes(name)
+      ? config.sessions.filter((s) => s !== name)
+      : [...config.sessions, name];
+    setConfig({ ...config, sessions });
+  }
+
   async function save() {
     if (!config) return;
     setSaving(true);
@@ -67,9 +77,12 @@ export default function WebhookSettingsPage() {
       const res = await fetch("/api/webhook-config", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: config.url, events: config.events, enabled: config.enabled }),
+        body: JSON.stringify({ url: config.url, events: config.events, sessions: config.sessions, enabled: config.enabled }),
       });
-      if (!res.ok) throw new Error("Gagal menyimpan");
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error ?? "Gagal menyimpan");
+      }
       setMessage({ ok: true, text: "Konfigurasi webhook disimpan." });
       await load();
     } catch (err) {
@@ -170,6 +183,34 @@ export default function WebhookSettingsPage() {
             </button>
           ))}
         </div>
+
+        <label className="lbl">Perangkat yang diteruskan</label>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+          {[...new Set([...config.availableSessions, ...config.sessions])].map((name) => (
+            <button
+              key={name}
+              type="button"
+              className="chip"
+              aria-pressed={config.sessions.includes(name)}
+              style={
+                config.sessions.includes(name)
+                  ? { background: "var(--success-bg)", color: "var(--success)", fontWeight: 700 }
+                  : undefined
+              }
+              onClick={() => toggleSession(name)}
+            >
+              {config.sessions.includes(name) ? (
+                <Check size={14} strokeWidth={2.5} style={{ verticalAlign: "-2px", marginRight: 4 }} />
+              ) : null}
+              {name}
+            </button>
+          ))}
+        </div>
+        <p style={{ fontSize: "0.76rem", color: "var(--ink-soft)", marginBottom: 16 }}>
+          {config.sessions.length === 0
+            ? "Belum ada yang dipilih: pesan dari semua perangkat diteruskan."
+            : "Hanya perangkat terpilih yang diteruskan. Balasan otomatis bawaan berhenti untuk perangkat itu."}
+        </p>
 
         <div style={{ display: "flex", gap: 10, paddingTop: 14, borderTop: "1px solid var(--border)" }}>
           <button className="btn" disabled={saving} onClick={save}>
